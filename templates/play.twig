@@ -57,7 +57,7 @@
         window.EJS_pathtodata = '/assets/emulatorjs/';
         window.EJS_player = '#game';
         window.EJS_core = '{{ emulator_settings.Core }}';
-        window.EJS_gameUrl = '{{ game.DownloadLink }}';
+        window.EJS_gameUrl = '/uploads/{{game.Id}}';
         window.EJS_gameName = '{{ game.Name }}';
         window.EJS_color = '{{ emulator_settings.ColorScheme }}';
         window.EJS_backgroundColor = '{% if emulator_settings.ColorBackground %}{{ emulator_settings.ColorBackground }}{% else %}#000{% endif %}';

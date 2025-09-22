@@ -1,14 +1,19 @@
 package web
 
 import (
-	"github.com/labstack/echo/v4"
-	"github.com/labstack/echo/v4/middleware"
-	log "github.com/sirupsen/logrus"
+	"net/http"
+	"os"
+	"path/filepath"
 	"playtime/storage"
 	"playtime/web/gamesession"
 	"playtime/web/heartbeatpool"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v4/middleware"
+	log "github.com/sirupsen/logrus"
 )
 
 const (
@@ -57,6 +62,49 @@ func New(config *Configuration, storage *storage.Storage) *Server {
 	e.HTTPErrorHandler = httpErrorHandler
 	e.Static(AssetsWebRoot, config.AssetsRoot)
 	e.Static(UploadsWebRoot, config.UploadsRoot)
+	e.GET("/uploads/:id", func(c echo.Context) error {
+		id := c.Param("id")
+		if id == "" {
+			return echo.NewHTTPError(http.StatusNotFound)
+		}
+		// UUID → 32 位 hex → 每 2 位一层目录 → 再拼最后一层完整 UUID 目录
+		hex := strings.ReplaceAll(strings.ToLower(strings.ReplaceAll(id, "-", "")), " ", "")
+		if len(hex) != 32 {
+			return echo.NewHTTPError(http.StatusNotFound)
+		}
+		parts := []string{config.UploadsRoot}
+		for i := 0; i < 32; i += 2 {
+			parts = append(parts, hex[i:i+2])
+		}
+		p := filepath.Join(parts...)
+
+		log.Infof("uploads-fallback hit: id=%s path=%s", id, p)
+
+		fi, err := os.Stat(p)
+		if err != nil {
+			return echo.NewHTTPError(http.StatusNotFound)
+		}
+
+		if fi.Mode().IsRegular() {
+			// 最后一层就是文件：直接返回它
+			return c.File(p)
+		}
+		if fi.IsDir() {
+			// 最后一层是目录：取目录内第一个常规文件返回
+			ents, err := os.ReadDir(p)
+			if err != nil {
+				return echo.NewHTTPError(http.StatusNotFound)
+			}
+			for _, ent := range ents {
+				if ent.Type().IsRegular() {
+					return c.File(filepath.Join(p, ent.Name()))
+				}
+			}
+		}
+
+		// 都不是，404
+		return echo.NewHTTPError(http.StatusNotFound)
+	})
 	e.Use(middleware.Recover())
 	e.Use(middleware.RequestLoggerWithConfig(middleware.RequestLoggerConfig{
 		LogURI:    true,

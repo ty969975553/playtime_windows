@@ -2,11 +2,11 @@ package main
 
 import (
 	"flag"
-	log "github.com/sirupsen/logrus"
 	"os"
 	"playtime/storage"
 	"playtime/web"
-	"strings"
+
+	log "github.com/sirupsen/logrus"
 )
 
 var (
@@ -78,7 +78,8 @@ func init() {
 
 		EmulatorDebug: *debugEmulatorPtr,
 
-		NetplayEnabled:     strings.TrimSpace(*turnServerUrlPtr) != "",
+		// NetplayEnabled:     strings.TrimSpace(*turnServerUrlPtr) != "",
+		NetplayEnabled:     true,
 		NetplayDebug:       *debugNetplayPtr,
 		TurnServerUrl:      *turnServerUrlPtr,
 		TurnServerUser:     *turnServerUser,

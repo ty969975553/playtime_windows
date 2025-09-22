@@ -719,14 +719,18 @@
             return;
         }
 
+        // const connection = new RTCPeerConnection({
+        //     iceServers: [
+        //         _buildIceServerConfiguration(
+        //             client.configuration.turnServerUrl,
+        //             client.configuration.turnServerUser,
+        //             client.configuration.turnServerPassword
+        //         ),
+        //     ],
+        // });
         const connection = new RTCPeerConnection({
-            iceServers: [
-                _buildIceServerConfiguration(
-                    client.configuration.turnServerUrl,
-                    client.configuration.turnServerUser,
-                    client.configuration.turnServerPassword
-                ),
-            ],
+            iceServers: [],            // 关键：空列表 = 不用 STUN/TURN
+            iceTransportPolicy: 'all', // 默认即可
         });
         connection.addEventListener('connectionstatechange', () => {
             rtcConnectionStateChanged(client, destinationClientId, connection);
@@ -1158,9 +1162,9 @@
         if (!config.sessionId || typeof config.sessionId != 'string') {
             throw new Error('sessionId required');
         }
-        if (!config.turnServerUrl || typeof config.turnServerUrl != 'string') {
-            throw new Error('turnServerUrl required');
-        }
+        // if (!config.turnServerUrl || typeof config.turnServerUrl != 'string') {
+        //     throw new Error('turnServerUrl required');
+        // }
     }
 
     /**
