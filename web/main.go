@@ -40,6 +40,7 @@ type Configuration struct {
 	//netplay
 	NetplayEnabled     bool
 	NetplayDebug       bool
+	NetplayHostRender  bool
 	TurnServerUrl      string
 	TurnServerUser     string
 	TurnServerPassword string

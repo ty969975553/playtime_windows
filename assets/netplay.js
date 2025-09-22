@@ -15,6 +15,7 @@
         SignallingIceCandidate: 'signalling-ice-candidate',
         DCInput: 'input',
         DCHeartbeat: 'heartbeat',
+        DCInputBroadcast: 'input-broadcast',
     };
 
     const ClientErrorType = {
@@ -74,6 +75,9 @@
 
         //is current client host for the game
         host: false,
+
+        //use host rendered media pipeline
+        hostRender: true,
 
         //URL of TURN/STUN/ICE server, required
         turnServerUrl: null,
@@ -196,6 +200,7 @@
             clientId: null,
             clientKey: null,
             host: configuration.host,
+            hostRender: configuration.hostRender,
             hostId: null,
             name: null,
             player: null,
@@ -292,6 +297,22 @@
                     return;
                 }
                 wsSend(this, _messagePlayerChange(clientId, player));
+            },
+
+            /**
+             * (host only) broadcast control input to all connected clients
+             * @param {string} sourceClientId
+             * @param {number} inputCode
+             * @param {number} inputValue
+             */
+            broadcastControlInput(sourceClientId, inputCode, inputValue) {
+                if (!this.host) {
+                    console.error('broadcastControlInput available only for host client');
+                    return;
+                }
+                if (!this.configuration.hostRender) {
+                    rtcBroadcastControlInput(this, sourceClientId, inputCode, inputValue);
+                }
             },
 
             /**
@@ -401,6 +422,9 @@
      * @returns {MediaStream}
      */
     function collectMediaTracks(client) {
+        if (!client.configuration.hostRender) {
+            return new MediaStream();
+        }
         if (!client.videoTrack || client.videoTrack.readyState !== 'live') {
             const videoTracks = client.configuration.gameCanvasEl.captureStream().getVideoTracks();
             if (videoTracks.length !== 0) {
@@ -930,7 +954,7 @@
      * @param {RTCTrackEvent} e
      */
     function rtcTrack(client, destinationClientId, e) {
-        if (client.host) {
+        if (client.host || !client.configuration.hostRender) {
             return;
         }
         if (!e.track || !e.streams || e.streams.length === 0) {
@@ -1036,7 +1060,9 @@
             client.configuration.onRTCControlChannelOpen(client.hostId);
         });
 
-        //host doesn't send any data to clients (yet)
+        dataChannel.addEventListener('message', e => {
+            rtcDCMessageFromHost(client, destinationClientId, e.data);
+        });
 
         dataChannel.addEventListener('close', () => {
             _debug(client, 'RTC DC to host closed', destinationClientId, dataChannel.label);
@@ -1069,8 +1095,9 @@
         switch (message.type) {
             case MessageType.DCInput:
                 const destinationClient = client.clients[destinationClientId];
-                if (destinationClient.player !== -1) {
+                if (destinationClient && destinationClient.player !== -1) {
                     client.configuration.onRTCControlChannelInput(destinationClientId, destinationClient.player, message.code, message.value);
+                    rtcBroadcastControlInput(client, destinationClientId, message.code, message.value);
                 }
                 break;
 
@@ -1098,6 +1125,71 @@
         }
 
         channel.send(JSON.stringify(message));
+    }
+
+    /**
+     * (for host)
+     * @param {Object} client
+     * @param {string} sourceClientId
+     * @param {number} inputCode
+     * @param {number} inputValue
+     */
+    function rtcBroadcastControlInput(client, sourceClientId, inputCode, inputValue) {
+        if (!client.host || client.configuration.hostRender) {
+            return;
+        }
+
+        for (let destinationClientId in client.rtcControlChannels) {
+            if (destinationClientId === sourceClientId) {
+                continue;
+            }
+            rtcDCSend(client, destinationClientId, _messageDCInputBroadcast(sourceClientId, inputCode, inputValue));
+        }
+    }
+
+    /**
+     * (for client)
+     * @param {Object} client
+     * @param {string} hostId
+     * @param {string} data
+     */
+    function rtcDCMessageFromHost(client, hostId, data) {
+        if (!data) {
+            return;
+        }
+
+        let message;
+        try {
+            message = JSON.parse(data);
+        } catch (e) {
+            _debug(client, 'RTC DC parse error', hostId, data, e);
+            return;
+        }
+
+        if (!message || !message.type) {
+            return;
+        }
+
+        switch (message.type) {
+            case MessageType.DCInputBroadcast: {
+                if (client.configuration.hostRender) {
+                    return;
+                }
+                const sourceClientId = message.client_id ? message.client_id : hostId;
+                const sourceClient = client.clients[sourceClientId];
+                if (sourceClient && sourceClient.player !== -1) {
+                    client.configuration.onRTCControlChannelInput(sourceClientId, sourceClient.player, message.code, message.value);
+                }
+                break;
+            }
+            case MessageType.DCInput: {
+                const hostClient = client.clients[hostId];
+                if (hostClient && hostClient.player !== -1) {
+                    client.configuration.onRTCControlChannelInput(hostId, hostClient.player, message.code, message.value);
+                }
+                break;
+            }
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -1150,10 +1242,10 @@
      * @private
      */
     function _validateConfiguration(config) {
-        if (config.host && !config.gameCanvasEl) {
+        if (config.host && config.hostRender && !config.gameCanvasEl) {
             throw new Error('gameCanvasEl required');
         }
-        if (!config.host && !config.gameVideoEl) {
+        if (!config.host && config.hostRender && !config.gameVideoEl) {
             throw new Error('gameAudioEl required');
         }
         if (!config.gameId || typeof config.gameId != 'string') {
@@ -1324,6 +1416,22 @@
     function _messageDCInput(inputCode, inputValue) {
         return {
             type: MessageType.DCInput,
+            code: inputCode,
+            value: inputValue,
+        }
+    }
+
+    /**
+     * @param {string} clientId
+     * @param {number} inputCode
+     * @param {number} inputValue
+     * @returns {{code: number, client_id: string, type: string, value: number}}
+     * @private
+     */
+    function _messageDCInputBroadcast(clientId, inputCode, inputValue) {
+        return {
+            type: MessageType.DCInputBroadcast,
+            client_id: clientId,
             code: inputCode,
             value: inputValue,
         }

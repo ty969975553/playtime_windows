@@ -1,6 +1,17 @@
 (() => {
 
     let netplay = null;
+    const hostRender = window.NetplayHostRender === undefined ? true : !!window.NetplayHostRender;
+    let emulatorReady = hostRender;
+    const remoteInputQueue = [];
+    const remoteClientControlPressed = {};
+
+    if (!hostRender) {
+        window.EJS_onGameStart = () => {
+            emulatorReady = true;
+            flushRemoteInputQueue();
+        };
+    }
 
     window.addEventListener('load', () => {
         window.addEventListener('resize', setupGameDisplaySize);
@@ -14,28 +25,35 @@
             fullscreenButton.classList.remove('d-none');
         }
 
-        const gameEl = document.getElementById('game');
-        gameEl.addEventListener('play', () => playScreen(false));
-        gameEl.addEventListener('pause', () => playScreen(true));
-        gameEl.disablePictureInPicture = true;
+        if (hostRender) {
+            const gameEl = document.getElementById('game');
+            gameEl.addEventListener('play', () => playScreen(false));
+            gameEl.addEventListener('pause', () => playScreen(true));
+            gameEl.disablePictureInPicture = true;
+        }
 
         const gameOverlayEl = document.getElementById('game-overlay');
-        gameOverlayEl.addEventListener('keydown', controlsButtonDown);
-        gameOverlayEl.addEventListener('keyup', controlsButtonUp);
+        const keyboardTarget = hostRender ? gameOverlayEl : window;
+        keyboardTarget.addEventListener('keydown', controlsButtonDown);
+        keyboardTarget.addEventListener('keyup', controlsButtonUp);
         setInterval(controlsPollGamepad, 1000 / 60);
 
-        gameOverlayEl.focus();
+        if (hostRender) {
+            gameOverlayEl.focus();
+        } else {
+            gameOverlayEl.style.pointerEvents = 'none';
+        }
 
         virtualGamepadInit();
         virtualGamepadLoad();
         setupGameDisplaySize();
 
-        netplay = NetplayClient({
+        const netplayConfig = {
             debug: window.NetplayDebug,
-            gameVideoEl: gameEl,
             gameId: window.NetplayGameId,
             sessionId: window.NetplaySessionId,
             host: false,
+            hostRender: hostRender,
             turnServerUrl: window.NetplayTurnServerUrl,
             turnServerUser: window.NetplayTurnServerUser,
             turnServerPassword: window.NetplayTurnServerPassword,
@@ -43,6 +61,7 @@
             onWSConnected: wsConnected,
             onRTCConnectionStateChanged: rtcConnectionStateChanged,
             onRTCControlChannelOpen: controlDataChannelOpen,
+            onRTCControlChannelInput: remoteControlInput,
 
             onGreeting: wsGreeting,
             onSelfNameChanged: selfNameChanged,
@@ -58,7 +77,12 @@
             onWSReconnecting: wsReconnecting,
             onRTCReconnecting: rtcReconnecting,
             onRTCControlChannelReconnecting: rtcDCReconnecting,
-        });
+        };
+        if (hostRender) {
+            netplayConfig.gameVideoEl = document.getElementById('game');
+        }
+
+        netplay = NetplayClient(netplayConfig);
 
         connectionScreen(playtimeLocalization.netplay_connection_connecting);
         netplay.connect();
@@ -96,7 +120,9 @@
         }
         const value = window.ControlsTransformKeyboardCode(e.keyCode);
         controlMapButtons(value).forEach(button => netplay.sendControlInput(button, 1.0));
-        e.preventDefault();
+        if (hostRender) {
+            e.preventDefault();
+        }
     }
 
     function controlsButtonUp(e) {
@@ -105,7 +131,9 @@
         }
         const value = window.ControlsTransformKeyboardCode(e.keyCode);
         controlMapButtons(value).forEach(button => netplay.sendControlInput(button, 0.0));
-        e.preventDefault();
+        if (hostRender) {
+            e.preventDefault();
+        }
     }
 
     function controlMapButtons(value) {
@@ -199,6 +227,84 @@
         gamepadPrevState = gamepadCurrentState;
     }
 
+    ///////////////////////////////////////////////////////////////////////////
+    // Remote controls replication
+    ///////////////////////////////////////////////////////////////////////////
+
+    function remoteControlInput(clientId, player, code, value) {
+        if (hostRender) {
+            return;
+        }
+        enqueueRemoteInput({clientId, player, code, value});
+    }
+
+    function enqueueRemoteInput(event) {
+        if (!emulatorReady || !window.EJS_emulator || !window.EJS_emulator.gameManager) {
+            remoteInputQueue.push(event);
+            return;
+        }
+        applyRemoteInput(event.clientId, event.player, event.code, event.value);
+    }
+
+    function flushRemoteInputQueue() {
+        while (remoteInputQueue.length > 0) {
+            const item = remoteInputQueue.shift();
+            applyRemoteInput(item.clientId, item.player, item.code, item.value);
+        }
+    }
+
+    function applyRemoteInput(clientId, player, code, value) {
+        if (!window.EJS_emulator || !window.EJS_emulator.gameManager) {
+            return;
+        }
+
+        const numericCode = Number(code);
+        const numericValue = Number(value);
+
+        if (!remoteClientControlPressed[clientId]) {
+            remoteClientControlPressed[clientId] = {player: player, inputs: {}};
+        }
+        remoteClientControlPressed[clientId].player = player;
+        remoteClientControlPressed[clientId].inputs[numericCode] = !!numericValue;
+
+        let translatedValue = numericValue;
+        if (numericCode >= 16 && numericCode <= 23) {
+            const positiveCodes = [16, 18, 20, 22];
+            const negativeCodes = [17, 19, 21, 23];
+
+            if (positiveCodes.includes(numericCode)) {
+                translatedValue = numericValue > 0 ? 0x7fff : 0;
+            } else if (negativeCodes.includes(numericCode)) {
+                translatedValue = numericValue > 0 ? 0 : -0x7fff;
+            }
+        }
+
+        window.EJS_emulator.gameManager.simulateInput(player, numericCode, translatedValue);
+    }
+
+    function remoteControlRelease(clientId) {
+        if (!remoteClientControlPressed[clientId]) {
+            return;
+        }
+
+        const data = remoteClientControlPressed[clientId];
+        delete remoteClientControlPressed[clientId];
+
+        if (!emulatorReady || !window.EJS_emulator || !window.EJS_emulator.gameManager) {
+            return;
+        }
+
+        for (let code in data.inputs) {
+            if (!Object.prototype.hasOwnProperty.call(data.inputs, code)) {
+                continue;
+            }
+            if (!data.inputs[code]) {
+                continue;
+            }
+            window.EJS_emulator.gameManager.simulateInput(data.player, Number(code), 0);
+        }
+    }
+
     function controlDataChannelOpen() {
         setInterval(() => netplay.sendControlHeartbeat(), 5000);
     }
@@ -255,6 +361,14 @@
 
     function clientReset() {
         document.getElementById('netplay-clients').innerHTML = '';
+        if (!hostRender) {
+            while (remoteInputQueue.length > 0) {
+                remoteInputQueue.pop();
+            }
+            for (let clientId in remoteClientControlPressed) {
+                remoteControlRelease(clientId);
+            }
+        }
     }
 
     function clientConnected(id, name, player) {
@@ -305,6 +419,10 @@
         const el = document.getElementById(`netplay-client-${id}`);
         if (el) {
             el.remove();
+        }
+
+        if (!hostRender) {
+            remoteControlRelease(id);
         }
     }
 
@@ -747,7 +865,11 @@
             case 'connected':
                 connectionScreen(false);
                 errorScreen(false);
-                playScreen(true);
+                if (hostRender) {
+                    playScreen(true);
+                } else {
+                    playScreen(false);
+                }
                 break;
         }
     }
@@ -785,7 +907,9 @@
 
     function play() {
         playScreen(false);
-        document.getElementById('game').play();
+        if (hostRender) {
+            document.getElementById('game').play();
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -866,8 +990,16 @@
         }
 
         const game = document.getElementById('game');
-        game.width = window.innerWidth;
-        game.height = window.innerHeight - headerOffset;
+        if (!game) {
+            return;
+        }
+        if (hostRender) {
+            game.width = window.innerWidth;
+            game.height = window.innerHeight - headerOffset;
+        } else {
+            game.style.width = `${window.innerWidth}px`;
+            game.style.height = `${window.innerHeight - headerOffset}px`;
+        }
     }
 
 })();

@@ -39,7 +39,11 @@
 
     <div id="game-container">
         <div id="game-overlay" tabindex="0"></div>
-        <video id="game" disablepictureinpicture autoplay playsinline></video>
+        {% if netplay_host_render %}
+            <video id="game" disablepictureinpicture autoplay playsinline></video>
+        {% else %}
+            <div id="game" class="netplay-game"></div>
+        {% endif %}
 
         <div id="notifications" class="toast-container position-fixed p-3"></div>
 
@@ -90,7 +94,40 @@
         window.NetplaySessionId = '{{ game.NetplaySessionId }}';
         window.GamePlatform = '{{ game.Platform }}';
         window.ControlSchemeVariant = 'client';
+        window.NetplayHostRender = {{ netplay_host_render | lower }};
     </script>
+    {% if not netplay_host_render %}
+        <script>
+            window.EJS_pathtodata = '/assets/emulatorjs/';
+            window.EJS_player = '#game';
+            window.EJS_core = '{{ emulator_settings.Core }}';
+            window.EJS_gameUrl = '/uploads/{{ game.Id }}';
+            window.EJS_gameName = '{{ game.Name }}';
+            window.EJS_color = '{{ emulator_settings.ColorScheme }}';
+            window.EJS_backgroundColor = '{% if emulator_settings.ColorBackground %}{{ emulator_settings.ColorBackground }}{% else %}#000{% endif %}';
+            window.EJS_controlScheme = '{{ game.Platform }}';
+            window.EJS_CacheLimit = {{ emulator_settings.CacheLimit }};
+            window.EJS_language = '{{ settings_language }}';
+            window.EJS_volume = {{ emulator_settings.Volume }};
+            window.EJS_startOnLoaded = true;
+            window.EJS_fullscreenOnLoaded = false;
+            window.EJS_disableLocalStorage = true;
+            window.EJS_videoRotation = {{ emulator_settings.VideoRotation }};
+
+            {% if bios.Url %}
+                window.EJS_biosUrl = '{{ bios.Url }}';
+            {% endif %}
+
+            {% if emulator_settings.Threads %}
+                window.EJS_threads = true;
+            {% endif %}
+
+            {% if emulator_settings.DisableBrowserDB %}
+                window.EJS_disableDatabases = true;
+            {% endif %}
+        </script>
+        <script src="/assets/emulatorjs/loader.js"></script>
+    {% endif %}
     <script src="/assets/ui-utils.js"></script>
     <script src="/assets/play-control-scheme.js"></script>
     <script src="/assets/netplay.js"></script>
