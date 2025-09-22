@@ -31,6 +31,12 @@ body {
     margin: 0;
 }
 
+#game.netplay-game {
+    width: 100%;
+    height: 100%;
+    position: relative;
+}
+
 #notifications {
     top: 50px;
     left: 0;

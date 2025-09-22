@@ -34,6 +34,7 @@ func init() {
 	debugTemplatesPtr := flag.Bool("debug-templates", false, "debug page templates (do not cache)")
 	debugEmulatorPtr := flag.Bool("debug-emulator", false, "debug emulator (extended browser console output)")
 	debugNetplayPtr := flag.Bool("debug-netplay", false, "debug netplay (extended browser console output)")
+	useHostRenderPtr := flag.Bool("use-hostrender", false, "enable legacy host-rendered netplay pipeline")
 	listenPtr := flag.String("listen", ":3000", "address and port to listen")
 	dbPathPtr := flag.String("db-path", "data/bolt.db", "db path")
 	uploadsPathPtr := flag.String("uploads-path", "uploads", "uploads path")
@@ -62,6 +63,9 @@ func init() {
 	if *debugNetplayPtr {
 		log.Info("netplay debug enabled")
 	}
+	if *useHostRenderPtr {
+		log.Info("netplay host-render mode enabled")
+	}
 
 	storageConfig = &storage.Configuration{
 		DatabasePath: *dbPathPtr,
@@ -81,6 +85,7 @@ func init() {
 		// NetplayEnabled:     strings.TrimSpace(*turnServerUrlPtr) != "",
 		NetplayEnabled:     true,
 		NetplayDebug:       *debugNetplayPtr,
+		NetplayHostRender:  *useHostRenderPtr,
 		TurnServerUrl:      *turnServerUrlPtr,
 		TurnServerUser:     *turnServerUser,
 		TurnServerPassword: *turnServerPassword,

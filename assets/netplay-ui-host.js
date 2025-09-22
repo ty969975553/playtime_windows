@@ -1,6 +1,9 @@
 (() => {
 
     let netplay = null;
+    const hostRenderEnabled = window.NetplayHostRender === undefined ? true : !!window.NetplayHostRender;
+    const hostKeyBindings = {};
+    const hostKeyPressed = {};
 
     window.addEventListener('load', () => {
         document.getElementById('netplay-url').value = _buildNetplayUrl();
@@ -20,6 +23,7 @@
             gameId: NetplayGameId,
             sessionId: NetplaySessionId,
             host: true,
+            hostRender: hostRenderEnabled,
             turnServerUrl: NetplayTurnServerUrl,
             turnServerUser: NetplayTurnServerUser,
             turnServerPassword: NetplayTurnServerPassword,
@@ -40,6 +44,7 @@
             onRTCReconnecting: rtcReconnecting,
             onRTCControlChannelReconnecting: rtcReconnecting,
         });
+        setupHostSelfInput();
         setTimeout(() => netplay.connect(), 1500);
     };
 
@@ -310,6 +315,80 @@
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // Host self controls replication
+    ///////////////////////////////////////////////////////////////////////////
+
+    function setupHostSelfInput() {
+        if (hostRenderEnabled) {
+            return;
+        }
+        buildHostKeyBindings();
+        window.addEventListener('keydown', hostControlsKeyDown, true);
+        window.addEventListener('keyup', hostControlsKeyUp, true);
+    }
+
+    function buildHostKeyBindings() {
+        for (let key in hostKeyBindings) {
+            delete hostKeyBindings[key];
+        }
+        if (!window.EJS_emulator || !window.EJS_emulator.controls) {
+            return;
+        }
+        ['0', '1', '2', '3'].forEach(player => {
+            const controls = window.EJS_emulator.controls[player];
+            if (!controls) {
+                return;
+            }
+            for (let code in controls) {
+                if (!Object.prototype.hasOwnProperty.call(controls, code)) {
+                    continue;
+                }
+                const binding = controls[code];
+                if (!binding) {
+                    continue;
+                }
+                const keyCode = parseInt(binding.value, 10);
+                if (!isNaN(keyCode) && keyCode >= 0) {
+                    hostKeyBindings[keyCode] = {
+                        player: parseInt(player, 10),
+                        code: parseInt(code, 10),
+                    };
+                }
+            }
+        });
+    }
+
+    function hostControlsKeyDown(e) {
+        if (!netplay || hostRenderEnabled || e.repeat) {
+            return;
+        }
+        const binding = hostKeyBindings[e.keyCode];
+        if (!binding) {
+            return;
+        }
+        if (hostKeyPressed[e.keyCode]) {
+            return;
+        }
+        hostKeyPressed[e.keyCode] = true;
+        netplay.broadcastControlInput(netplay.getClientId(), binding.code, 1.0);
+    }
+
+    function hostControlsKeyUp(e) {
+        if (!netplay || hostRenderEnabled) {
+            return;
+        }
+        const binding = hostKeyBindings[e.keyCode];
+        if (!binding) {
+            return;
+        }
+        if (!hostKeyPressed[e.keyCode]) {
+            return;
+        }
+        delete hostKeyPressed[e.keyCode];
+        netplay.broadcastControlInput(netplay.getClientId(), binding.code, 0.0);
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
     // Client controls
     ///////////////////////////////////////////////////////////////////////////
 
@@ -321,26 +400,31 @@
             return;
         }
 
-		code = Number(code);
-		value = Number(value);
+        code = Number(code);
+        const originalValue = Number(value);
+        let translatedValue = originalValue;
 
-		if (!clientControlPressed[clientId]) {
-			clientControlPressed[clientId] = {};
-		}
-		clientControlPressed[clientId][code] = !!value;
+        if (!clientControlPressed[clientId]) {
+            clientControlPressed[clientId] = {};
+        }
+        clientControlPressed[clientId][code] = !!originalValue;
 
-		if (code >= 16 && code <= 23) {
-			const positiveCodes = [16, 18, 20, 22]; // right/down
-			const negativeCodes = [17, 19, 21, 23]; // left/up
+        if (code >= 16 && code <= 23) {
+            const positiveCodes = [16, 18, 20, 22]; // right/down
+            const negativeCodes = [17, 19, 21, 23]; // left/up
 
-			if (positiveCodes.includes(code)) {
-				value = value > 0 ? 0x7fff : 0;
-			} else if (negativeCodes.includes(code)) {
-				value = value > 0 ? 0 : -0x7fff;
-			}
-		}
+            if (positiveCodes.includes(code)) {
+                translatedValue = originalValue > 0 ? 0x7fff : 0;
+            } else if (negativeCodes.includes(code)) {
+                translatedValue = originalValue > 0 ? 0 : -0x7fff;
+            }
+        }
 
-        EJS_emulator.gameManager.simulateInput(player, code, value);
+        EJS_emulator.gameManager.simulateInput(player, code, translatedValue);
+
+        if (!hostRenderEnabled) {
+            netplay.broadcastControlInput(clientId, code, originalValue);
+        }
     }
 
     function controlUnpress(clientId, player) {
@@ -351,7 +435,10 @@
         const pressed = clientControlPressed[clientId];
         for (let code in pressed) {
             if (pressed[code]) {
-                EJS_emulator.gameManager.simulateInput(player, code, 0);
+                EJS_emulator.gameManager.simulateInput(player, Number(code), 0);
+                if (!hostRenderEnabled) {
+                    netplay.broadcastControlInput(clientId, Number(code), 0.0);
+                }
             }
         }
 

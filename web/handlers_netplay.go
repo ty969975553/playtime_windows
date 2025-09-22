@@ -39,10 +39,42 @@ func (s *Server) netplay(c echo.Context) error {
 		return c.Redirect(http.StatusFound, fmt.Sprintf("/login?return=/netplay/%s/%s", game.Id, game.NetplaySessionId))
 	}
 
+	ownerSettings, err := s.storage.SettingsGetByUserId(game.UserId)
+	if err != nil {
+		log.Warnf("unable to get owner settings for netplay: %s", err)
+	}
+
+	emulatorSettings := storage.DefaultEmulatorSettings(game.Platform)
+	if game.OverrideEmulatorSettings {
+		emulatorSettings = game.EmulatorSettings
+	} else if ownerSettings.UserId != "" {
+		if settings, ok := ownerSettings.EmulatorSettings[game.Platform]; ok {
+			emulatorSettings = settings
+		}
+	}
+
+	bios := storage.Bios{}
+	if len(emulatorSettings.Bios) != 0 {
+		for _, item := range storage.Platforms[game.Platform].Bios {
+			if item.Name == emulatorSettings.Bios {
+				bios = item
+				break
+			}
+		}
+	}
+
+	language := "en"
+	if ownerSettings.UserId != "" && len(ownerSettings.Language) != 0 {
+		language = ownerSettings.Language
+	}
+
 	return c.Render(http.StatusOK, "netplay", pongo2.Context{
 		"game":                  game,
 		"user":                  user,
 		"controls":              s.findNetplayControls(pctx),
+		"emulator_settings":     emulatorSettings,
+		"bios":                  bios,
+		"settings_language":     language,
 		"netplay_turn_url":      s.config.TurnServerUrl,
 		"netplay_turn_user":     s.config.TurnServerUser,
 		"netplay_turn_password": s.config.TurnServerPassword,

@@ -51,6 +51,10 @@ func (r pongo2Renderer) Render(w io.Writer, name string, data interface{}, c ech
 		ctx["netplay_enabled"] = r.config.NetplayEnabled
 	}
 
+	if _, ok = ctx["netplay_host_render"]; !ok {
+		ctx["netplay_host_render"] = r.config.NetplayHostRender
+	}
+
 	//l10n
 	lang := localization.Code(c)
 	ctx["localization_list"] = localization.List()

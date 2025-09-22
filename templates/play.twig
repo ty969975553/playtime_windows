@@ -121,6 +121,9 @@
         <script src="/assets/netplay.js"></script>
         <script src="/assets/netplay-ui-host.js"></script>
         <script src="/assets/node_modules/awesome-qr/dist/awesome-qr.js"></script>
+        <script>
+            window.NetplayHostRender = {{ netplay_host_render | lower }};
+        </script>
         {% include "includes/play_netplay.twig" %}
     {% endif %}
 {% endblock %}
