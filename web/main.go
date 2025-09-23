@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -63,12 +64,13 @@ func New(config *Configuration, storage *storage.Storage) *Server {
 	e.HTTPErrorHandler = httpErrorHandler
 	e.Static(AssetsWebRoot, config.AssetsRoot)
 	e.Static(UploadsWebRoot, config.UploadsRoot)
-	e.GET("/uploads/:id", func(c echo.Context) error {
+	e.Match([]string{http.MethodGet, http.MethodHead}, "/uploads/:id", func(c echo.Context) error {
 		id := c.Param("id")
 		if id == "" {
 			return echo.NewHTTPError(http.StatusNotFound)
 		}
-		// UUID → 32 位 hex → 每 2 位一层目录 → 再拼最后一层完整 UUID 目录
+
+		// UUID → 32位hex → 每2位一层目录
 		hex := strings.ReplaceAll(strings.ToLower(strings.ReplaceAll(id, "-", "")), " ", "")
 		if len(hex) != 32 {
 			return echo.NewHTTPError(http.StatusNotFound)
@@ -79,33 +81,57 @@ func New(config *Configuration, storage *storage.Storage) *Server {
 		}
 		p := filepath.Join(parts...)
 
-		log.Infof("uploads-fallback hit: id=%s path=%s", id, p)
+		log.Infof("uploads-fallback hit: method=%s id=%s path=%s", c.Request().Method, id, p)
 
 		fi, err := os.Stat(p)
 		if err != nil {
 			return echo.NewHTTPError(http.StatusNotFound)
 		}
 
+		// 目标文件 realFile
+		var realFile string
 		if fi.Mode().IsRegular() {
-			// 最后一层就是文件：直接返回它
-			return c.File(p)
-		}
-		if fi.IsDir() {
-			// 最后一层是目录：取目录内第一个常规文件返回
+			realFile = p
+		} else if fi.IsDir() {
 			ents, err := os.ReadDir(p)
 			if err != nil {
 				return echo.NewHTTPError(http.StatusNotFound)
 			}
 			for _, ent := range ents {
 				if ent.Type().IsRegular() {
-					return c.File(filepath.Join(p, ent.Name()))
+					realFile = filepath.Join(p, ent.Name())
+					break
 				}
 			}
+			if realFile == "" {
+				return echo.NewHTTPError(http.StatusNotFound)
+			}
+			fi, err = os.Stat(realFile) // 更新 fi 指向真实文件
+			if err != nil {
+				return echo.NewHTTPError(http.StatusNotFound)
+			}
+		} else {
+			return echo.NewHTTPError(http.StatusNotFound)
 		}
 
-		// 都不是，404
-		return echo.NewHTTPError(http.StatusNotFound)
+		// 公共响应头（GET/HEAD 都写）
+		h := c.Response().Header()
+		h.Set(echo.HeaderContentType, "application/octet-stream")
+		h.Set("Accept-Ranges", "bytes")
+		h.Set(echo.HeaderLastModified, fi.ModTime().UTC().Format(http.TimeFormat))
+		// ETag 由文件大小和修改时间组成
+		h.Set("ETag", fmt.Sprintf(`W/"%x-%x"`, fi.Size(), fi.ModTime().UnixNano()))
+
+		if c.Request().Method == http.MethodHead {
+			// 只返回头；Content-Length 告诉客户端大小
+			h.Set(echo.HeaderContentLength, fmt.Sprintf("%d", fi.Size()))
+			return c.NoContent(http.StatusOK)
+		}
+
+		// GET：回文件内容
+		return c.File(realFile)
 	})
+
 	e.Use(middleware.Recover())
 	e.Use(middleware.RequestLoggerWithConfig(middleware.RequestLoggerConfig{
 		LogURI:    true,
