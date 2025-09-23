@@ -38,6 +38,7 @@
             onClientPlayerChanged: clientPlayerChanged,
 
             onRTCControlChannelInput: controlInput,
+            onRTCControlChannelOpen: controlChannelOpen,
 
             onClientError: errorHandler,
             onWSReconnecting: wsReconnecting,
@@ -356,6 +357,37 @@
                 }
             }
         });
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // State synchronization
+    ///////////////////////////////////////////////////////////////////////////
+
+    function controlChannelOpen(clientId) {
+        if (!netplay || hostRenderEnabled) {
+            return;
+        }
+        if (clientId === netplay.getClientId()) {
+            return;
+        }
+        sendStateSyncToClient(clientId);
+    }
+
+    async function sendStateSyncToClient(clientId) {
+        if (!netplay || hostRenderEnabled) {
+            return;
+        }
+        if (!window.EJS_emulator || !window.EJS_emulator.gameManager) {
+            return;
+        }
+        try {
+            const state = await window.EJS_emulator.gameManager.getState();
+            if (state) {
+                netplay.sendStateSync(clientId, state);
+            }
+        } catch (e) {
+            console.error('state sync error', clientId, e);
+        }
     }
 
     function hostControlsKeyDown(e) {

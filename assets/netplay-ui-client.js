@@ -4,12 +4,17 @@
     const hostRender = window.NetplayHostRender === undefined ? true : !!window.NetplayHostRender;
     let emulatorReady = hostRender;
     const remoteInputQueue = [];
+    let pendingState = null;
+    let stateSyncPromise = Promise.resolve();
+    let stateSyncInProgress = false;
     const remoteClientControlPressed = {};
 
     if (!hostRender) {
         window.EJS_onGameStart = () => {
             emulatorReady = true;
-            flushRemoteInputQueue();
+            processPendingState().then(() => {
+                flushRemoteInputQueue();
+            });
         };
     }
 
@@ -62,6 +67,7 @@
             onRTCConnectionStateChanged: rtcConnectionStateChanged,
             onRTCControlChannelOpen: controlDataChannelOpen,
             onRTCControlChannelInput: remoteControlInput,
+            onRTCControlChannelStateSync: remoteStateSync,
 
             onGreeting: wsGreeting,
             onSelfNameChanged: selfNameChanged,
@@ -231,6 +237,53 @@
     // Remote controls replication
     ///////////////////////////////////////////////////////////////////////////
 
+    function remoteStateSync(state) {
+        if (hostRender) {
+            return;
+        }
+        if (!state || !state.length) {
+            return;
+        }
+        pendingState = state;
+        processPendingState().then(() => {
+            if (emulatorReady) {
+                flushRemoteInputQueue();
+            }
+        });
+    }
+
+    function processPendingState() {
+        if (hostRender) {
+            return Promise.resolve();
+        }
+        if (!pendingState) {
+            return stateSyncInProgress ? stateSyncPromise : Promise.resolve();
+        }
+        if (!emulatorReady || !window.EJS_emulator || !window.EJS_emulator.gameManager) {
+            return Promise.resolve();
+        }
+        if (stateSyncInProgress) {
+            return stateSyncPromise.then(() => processPendingState());
+        }
+        const state = pendingState;
+        pendingState = null;
+        stateSyncInProgress = true;
+        stateSyncPromise = window.EJS_emulator.gameManager
+            .loadState(state)
+            .catch(e => {
+                console.error('remote state sync error', e);
+            })
+            .finally(() => {
+                stateSyncInProgress = false;
+            })
+            .then(() => {
+                if (pendingState) {
+                    return processPendingState();
+                }
+            });
+        return stateSyncPromise;
+    }
+
     function remoteControlInput(clientId, player, code, value) {
         if (hostRender) {
             return;
@@ -265,7 +318,11 @@
             remoteClientControlPressed[clientId] = {player: player, inputs: {}};
         }
         remoteClientControlPressed[clientId].player = player;
-        remoteClientControlPressed[clientId].inputs[numericCode] = !!numericValue;
+        if (numericValue !== 0) {
+            remoteClientControlPressed[clientId].inputs[numericCode] = numericValue;
+        } else {
+            delete remoteClientControlPressed[clientId].inputs[numericCode];
+        }
 
         let translatedValue = numericValue;
         if (numericCode >= 16 && numericCode <= 23) {
@@ -298,11 +355,13 @@
             if (!Object.prototype.hasOwnProperty.call(data.inputs, code)) {
                 continue;
             }
-            if (!data.inputs[code]) {
+            const storedValue = data.inputs[code];
+            if (!storedValue) {
                 continue;
             }
             window.EJS_emulator.gameManager.simulateInput(data.player, Number(code), 0);
         }
+        data.inputs = {};
     }
 
     function controlDataChannelOpen() {
@@ -365,6 +424,9 @@
             while (remoteInputQueue.length > 0) {
                 remoteInputQueue.pop();
             }
+            pendingState = null;
+            stateSyncPromise = Promise.resolve();
+            stateSyncInProgress = false;
             for (let clientId in remoteClientControlPressed) {
                 remoteControlRelease(clientId);
             }

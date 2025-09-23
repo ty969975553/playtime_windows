@@ -16,6 +16,7 @@
         DCInput: 'input',
         DCHeartbeat: 'heartbeat',
         DCInputBroadcast: 'input-broadcast',
+        DCStateSync: 'state-sync',
     };
 
     const ClientErrorType = {
@@ -149,6 +150,7 @@
 
         //when controller button pressed
         onRTCControlChannelInput: (clientId, player, code, value) => {},
+        onRTCControlChannelStateSync: state => {},
 
         //when received media track from host
         onRTCTrack: (type, tracks) => {},
@@ -313,6 +315,31 @@
                 if (!this.configuration.hostRender) {
                     rtcBroadcastControlInput(this, sourceClientId, inputCode, inputValue);
                 }
+            },
+
+            /**
+             * (host only) send a state snapshot to a specific client
+             * @param {string} destinationClientId
+             * @param {ArrayBuffer|Uint8Array|TypedArray} stateData
+             */
+            sendStateSync(destinationClientId, stateData) {
+                if (!this.host) {
+                    console.error('sendStateSync available only for host client');
+                    return;
+                }
+                if (this.configuration.hostRender) {
+                    return;
+                }
+                if (!stateData || !this.rtcControlChannels[destinationClientId]) {
+                    return;
+                }
+
+                const bytes = _toUint8Array(stateData);
+                if (!bytes || bytes.length === 0) {
+                    return;
+                }
+
+                rtcDCSend(this, destinationClientId, _messageDCStateSync(_bufferToBase64(bytes)));
             },
 
             /**
@@ -1189,6 +1216,19 @@
                 }
                 break;
             }
+            case MessageType.DCStateSync: {
+                if (client.configuration.hostRender) {
+                    return;
+                }
+                if (!message.state) {
+                    return;
+                }
+                const stateData = _base64ToUint8Array(message.state);
+                if (stateData && stateData.length) {
+                    client.configuration.onRTCControlChannelStateSync(stateData);
+                }
+                break;
+            }
         }
     }
 
@@ -1435,6 +1475,73 @@
             code: inputCode,
             value: inputValue,
         }
+    }
+
+    /**
+     * @param {string} stateBase64
+     * @returns {{type: string, state: string}}
+     * @private
+     */
+    function _messageDCStateSync(stateBase64) {
+        return {
+            type: MessageType.DCStateSync,
+            state: stateBase64,
+        }
+    }
+
+    /**
+     * @param {ArrayBuffer|Uint8Array|TypedArray} data
+     * @returns {Uint8Array|null}
+     * @private
+     */
+    function _toUint8Array(data) {
+        if (!data) {
+            return null;
+        }
+        if (data instanceof Uint8Array) {
+            return data;
+        }
+        if (data instanceof ArrayBuffer) {
+            return new Uint8Array(data);
+        }
+        if (ArrayBuffer.isView(data)) {
+            return new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+        }
+        return null;
+    }
+
+    /**
+     * @param {Uint8Array} data
+     * @returns {string}
+     * @private
+     */
+    function _bufferToBase64(data) {
+        if (!data || !data.length) {
+            return '';
+        }
+        let binary = '';
+        for (let i = 0; i < data.length; i++) {
+            binary += String.fromCharCode(data[i]);
+        }
+        return btoa(binary);
+    }
+
+    /**
+     * @param {string} value
+     * @returns {Uint8Array|null}
+     * @private
+     */
+    function _base64ToUint8Array(value) {
+        if (!value) {
+            return null;
+        }
+        const binary = atob(value);
+        const length = binary.length;
+        const bytes = new Uint8Array(length);
+        for (let i = 0; i < length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+        return bytes;
     }
 
 })();
