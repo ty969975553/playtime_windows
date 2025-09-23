@@ -58,6 +58,13 @@
                     </select>
                     <label for="netplay-quality">{{ loc("play.netplay.quality.label") }}</label>
                 </div>
+                {% if not netplay_host_render %}
+                    <div class="mb-3">
+                        <button type="button" id="netplay-sync-state" class="btn btn-outline-secondary" title="{{ loc("play.netplay.sync-state.title") }}">
+                            <i class="bi bi-arrow-repeat"></i> {{ loc("play.netplay.sync-state.label") }}
+                        </button>
+                    </div>
+                {% endif %}
                 <div id="netplay-clients" class="mb-3 list-group list-group-hover">
 
                 </div>

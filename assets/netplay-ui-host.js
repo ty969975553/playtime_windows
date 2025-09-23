@@ -10,6 +10,10 @@
         document.getElementById('netplay-url-copy').addEventListener('click', _copyNetplayUrl);
         document.getElementById('netplay-name-change').addEventListener('click', changeSelfName);
         document.getElementById('netplay-quality').addEventListener('change', setQuality);
+        const syncStateBtn = document.getElementById('netplay-sync-state');
+        if (syncStateBtn) {
+            syncStateBtn.addEventListener('click', syncStateForAllClients);
+        }
 
         _renderJoinQR();
 
@@ -362,6 +366,54 @@
     ///////////////////////////////////////////////////////////////////////////
     // State synchronization
     ///////////////////////////////////////////////////////////////////////////
+
+    async function syncStateForAllClients() {
+        if (!netplay || hostRenderEnabled) {
+            return;
+        }
+
+        const btn = document.getElementById('netplay-sync-state');
+        if (btn) {
+            btn.disabled = true;
+        }
+
+        try {
+            const clients = netplay
+                .getClients()
+                .filter(client => client.client_id !== netplay.getClientId());
+
+            if (clients.length === 0) {
+                window.ShowToastMessage('info', playtimeLocalization.netplay_event_state_sync_no_clients, 2000);
+                return;
+            }
+
+            if (!window.EJS_emulator || !window.EJS_emulator.gameManager) {
+                window.ShowToastMessage('danger', playtimeLocalization.netplay_event_state_sync_error, 2000);
+                return;
+            }
+
+            const state = await window.EJS_emulator.gameManager.getState();
+            const stateSize = state ? (state.byteLength !== undefined ? state.byteLength : state.length) : 0;
+            if (!state || !stateSize) {
+                window.ShowToastMessage('danger', playtimeLocalization.netplay_event_state_sync_error, 2000);
+                return;
+            }
+
+            clients.forEach(client => {
+                console.log('[debug] sendStateSync', client.client_id, stateSize);
+                netplay.sendStateSync(client.client_id, state);
+            });
+
+            window.ShowToastMessage('success', playtimeLocalization.netplay_event_state_sync_sent, 2000);
+        } catch (e) {
+            console.error('state sync error', 'all', e);
+            window.ShowToastMessage('danger', playtimeLocalization.netplay_event_state_sync_error, 2000);
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+            }
+        }
+    }
 
     function controlChannelOpen(clientId) {
         if (!netplay || hostRenderEnabled) {
