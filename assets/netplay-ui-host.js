@@ -1,7 +1,7 @@
 (() => {
 
     let netplay = null;
-    const hostRenderEnabled = window.NetplayHostRender === undefined ? true : !!window.NetplayHostRender;
+    const hostRenderEnabled = window.NetplayHostRender === undefined ? false : !!window.NetplayHostRender;
     const hostKeyBindings = {};
     const hostKeyPressed = {};
 
@@ -383,6 +383,7 @@
         try {
             const state = await window.EJS_emulator.gameManager.getState();
             if (state) {
+                console.log('[debug] sendStateSync', clientId, state.byteLength);
                 netplay.sendStateSync(clientId, state);
             }
         } catch (e) {

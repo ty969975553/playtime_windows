@@ -1224,6 +1224,8 @@
                     return;
                 }
                 const stateData = _base64ToUint8Array(message.state);
+                const sourceClientId = message.client_id ? message.client_id : hostId;
+                console.log('recv stateSync', sourceClientId, stateData.byteLength);
                 if (stateData && stateData.length) {
                     client.configuration.onRTCControlChannelStateSync(stateData);
                 }

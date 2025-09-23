@@ -1,7 +1,7 @@
 (() => {
 
     let netplay = null;
-    const hostRender = window.NetplayHostRender === undefined ? true : !!window.NetplayHostRender;
+    const hostRender = window.NetplayHostRender === undefined ? false : !!window.NetplayHostRender;
     let emulatorReady = hostRender;
     const remoteInputQueue = [];
     let pendingState = null;
@@ -268,12 +268,14 @@
         const state = pendingState;
         pendingState = null;
         stateSyncInProgress = true;
+        console.log('[11111]loadState', state.byteLength);
         stateSyncPromise = window.EJS_emulator.gameManager
             .loadState(state)
             .catch(e => {
                 console.error('remote state sync error', e);
             })
             .finally(() => {
+                console.log('[11111]loadState done');
                 stateSyncInProgress = false;
             })
             .then(() => {
